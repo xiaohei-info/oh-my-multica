@@ -206,6 +206,8 @@ def _build_context(cfg: dict, engine, args) -> PlanContext:
         light_max_nodes=plan["light_max_nodes"],
         light_max_business_actions=plan["light_max_business_actions"],
         invalid_evidence_restarts=config_mod.resolve_invalid_evidence_restarts(cfg),
+        base_branch=config_mod.resolve_base_branch(cfg),
+        remote=config_mod.resolve_code_host(cfg)["remote"],
     )
 
 

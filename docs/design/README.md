@@ -158,7 +158,8 @@ the usual report; its `next_actions` come from `decide_defects.render_release`.
 ## 6. Configuration
 
 `.omac/config.yaml` (precedence: file < `OMAC_*` environment < flags): `engine: multica`, `workspace`, `project`
-(required: every issue belongs to a project), `roles` (planner, orchestrator, workers, reviewers, acceptor),
+(required: every issue belongs to a project), `base_branch` / `git.base_branch` (default `main`; env `OMAC_BASE_BRANCH`),
+`code_host` (`github` default | `git`, or `{type, remote, merge_strategy}`; env `OMAC_CODE_HOST`), `roles` (planner, orchestrator, workers, reviewers, acceptor),
 `defaults` (`max_parallel`, `poll_interval`, `coverage_gate`), `workflow` (human-in-the-loop, review, acceptance doc),
 `ci` (`check_command`, `pending_exit_code`, `timeout_minutes` 30), `merge.command` (default `gh pr merge {pr_url} --squash --delete-branch`),
 `retry` (`worker|ci|review|merge|environment`, `no_submit_runs`, `capacity_wait_hours` default 12: how long a Run that failed on quota / rate limit is waited out before the node blocks; `environment` is the automatic same-Worker retries of an

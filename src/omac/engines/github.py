@@ -19,6 +19,9 @@ PR_VIEW_FIELDS = "state,mergedAt,autoMergeRequest,mergeStateStatus,mergeable,hea
 
 
 class GitHubCodeHost(CodeHost):
+    def requires_readiness_check(self, pr_url: str) -> bool:
+        return isinstance(pr_url, str) and pr_url.startswith("https://github.com/") and "/pull/" in pr_url
+
     def request_pull_request_merge(
         self, pr_url: str, command: str, timeout_seconds: int,
     ) -> MergeCommandResult:

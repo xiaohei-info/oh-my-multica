@@ -176,6 +176,25 @@ omac guide workflow
 5. 只有 exit 0 且 manifest 已收敛时才能报告交付完成。exit 20 时加载 `omac guide recovery`；
    需要改变目标、范围或风险接受程度时，把决定交还给 Human。
 
+### 内网 / 非 GitHub 仓库与自定义基线分支
+
+默认情况下 OMAC 使用 GitHub PR（`code_host: github`）并通过 `origin/main` 同步状态。若在内网 Git 仓库
+或长特性分支上运行，可在 `.omac/config.yaml` 中配置 `code_host` 与 `base_branch`（无需 `gh` CLI 或 GitHub PR）：
+
+```yaml
+code_host:
+  type: git            # github（默认）| git
+  remote: origin       # 可选，默认 origin
+  merge_strategy: merge # 可选：merge（默认）| ff-only | squash
+base_branch: feature/constellation  # 可选，默认 main（也支持 git.base_branch）
+ci:
+  check_command: pytest -q          # 可选；在隔离临时 worktree 中针对已推送分支提交执行
+```
+
+在 `code_host: git` 模式下，Worker 将特性分支推送到远端后，直接把分支名（或 `branch:<name>` / 内网分支 URL）
+传给 `omac work submit --pr-url`。OMAC 在临时隔离 worktree 中执行检查与合并，不污染主工作区，并通过真实远端
+`git ls-remote` 与 `git merge-base --is-ancestor` 核实合入状态。
+
 ## Agent Team 配置最佳实践
 
 oh-my-multica 在 [`src/omac/agents/`](./src/omac/agents) 中提供了 planner、orchestrator、worker、

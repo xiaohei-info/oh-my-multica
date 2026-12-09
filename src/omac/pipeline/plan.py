@@ -31,7 +31,14 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yaml
 
 from ..core import acceptance as acceptance_mod
-from ..core.config import CONFIG_DIR, CONFIG_PATH, DEFAULT_PLAN, DEFAULT_REVIEW
+from ..core.config import (
+    CONFIG_DIR,
+    CONFIG_PATH,
+    DEFAULT_BASE_BRANCH,
+    DEFAULT_GIT_REMOTE,
+    DEFAULT_PLAN,
+    DEFAULT_REVIEW,
+)
 from ..core.gitsync import commit_files, ensure_config_synced, ensure_files_clean
 from ..core.lint import lint
 from ..core.manifest import SCHEMA_VERSION, load_manifest, loads_manifest, manifest_files, save_manifest
@@ -76,6 +83,8 @@ class PlanContext:
     light_max_nodes: int = DEFAULT_PLAN["light_max_nodes"]
     light_max_business_actions: int = DEFAULT_PLAN["light_max_business_actions"]
     invalid_evidence_restarts: int = DEFAULT_REVIEW["invalid_evidence_restarts"]
+    base_branch: str = DEFAULT_BASE_BRANCH
+    remote: str = DEFAULT_GIT_REMOTE
 
     def poll(self, interval: Optional[float] = None) -> Callable[[], None]:
         """构造一个阻塞轮询闭包(真实场景用,测试注入 no-op)。"""
@@ -574,6 +583,9 @@ def _write_plan_outputs(
         manifest.meta["omac_schema"] = SCHEMA_VERSION
         manifest.meta["plan_id"] = plan_id
         manifest.meta.setdefault("name", name)
+        base_branch = getattr(ctx, "base_branch", DEFAULT_BASE_BRANCH)
+        if base_branch != DEFAULT_BASE_BRANCH:
+            manifest.meta.setdefault("pr_base", base_branch)
         manifest.meta["acceptance_required"] = not ctx.no_acceptance
         manifest.meta["plan_scale"] = plan_scale(
             manifest, acceptance_doc, profile=ctx.profile, light_max_nodes=ctx.light_max_nodes,
@@ -614,8 +626,13 @@ def plan_create(
     NeedsDecision(exit 20);正常收敛 → return 0。
     """
     engine_type = ctx.engine.store.config.engine_type
-    # 派单前:真实引擎下自动把 config 同步到 main,否则隔离区 agent clone 后读不到。
-    ensure_config_synced(CONFIG_PATH, branch="main", engine_type=engine_type)
+    # 派单前:真实引擎下自动把 config 同步到基线分支,否则隔离区 agent clone 后读不到。
+    ensure_config_synced(
+        CONFIG_PATH,
+        branch=getattr(ctx, "base_branch", DEFAULT_BASE_BRANCH),
+        engine_type=engine_type,
+        remote=getattr(ctx, "remote", DEFAULT_GIT_REMOTE),
+    )
     if doc_path is None:
         ensure_files_clean(["AGENTS.md"], engine_type=engine_type)
     base_dir = CONFIG_DIR
@@ -796,7 +813,12 @@ def plan_resume(
     """
     plan_id_value = _resume_plan_id(dag_key, plan_id)
     engine_type = ctx.engine.store.config.engine_type
-    ensure_config_synced(CONFIG_PATH, branch="main", engine_type=engine_type)
+    ensure_config_synced(
+        CONFIG_PATH,
+        branch=getattr(ctx, "base_branch", DEFAULT_BASE_BRANCH),
+        engine_type=engine_type,
+        remote=getattr(ctx, "remote", DEFAULT_GIT_REMOTE),
+    )
     doc = _find_by_dag_key(ctx, TaskKind.PLAN, f"doc-{plan_id_value}")
     from_doc = doc is not None or doc_path is not None
     plan_key = make_dag_key(TaskKind.PLAN, scope=plan_id_value)

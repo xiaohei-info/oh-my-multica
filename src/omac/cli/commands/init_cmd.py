@@ -229,8 +229,8 @@ def _create_project_interactive(store, workspace: str, language: str = CN) -> st
     if not title:
         raise ValidationError(_copy("Project title is required", "project 标题必填"))
     repo = _prompt(_copy(
-        "GitHub repository URL (Enter uses the current origin)",
-        "关联的 GitHub repo URL(回车用当前 origin)"), origin or "")
+        "Git repository URL (Enter uses the current origin)",
+        "关联的 Git 仓库 URL(回车用当前 origin)"), origin or "")
     from ...pipeline.dispatch import project_description
     info = store.create_project(
         workspace, title, [repo] if repo else [],
@@ -697,6 +697,17 @@ def _check() -> int:
             "brew install multica-ai/tap/multica && multica login",
             "multica CLI 不在 PATH —— 安装并登录后重试: "
             "brew install multica-ai/tap/multica && multica login"))
+
+    try:
+        code_host_cfg = config_mod.resolve_code_host(cfg)
+        config_mod.resolve_base_branch(cfg)
+    except ValidationError as exc:
+        problems.append(str(exc))
+    else:
+        if code_host_cfg["type"] == "git" and shutil.which("git") is None:
+            problems.append(_copy(
+                "git CLI is not on PATH, which is required by code_host=git.",
+                "git CLI 不在 PATH —— code_host=git 依赖 git 命令。"))
 
     # 引擎可达时:校验 workspace 存在 + 各角色 agent 在池内;不可达降级为本地体检
     if engine_type in ENGINE_TYPES and not problems:

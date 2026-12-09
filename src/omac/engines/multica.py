@@ -1304,16 +1304,29 @@ class MulticaStore(WorkItemStore):
     # ==================== 项目发现 / 创建 ====================
 
     @staticmethod
+    def _is_repo_resource(resource: Dict[str, Any]) -> bool:
+        rtype = resource.get("type") or resource.get("resource_type")
+        if rtype is None or rtype == "":
+            return True
+        if not isinstance(rtype, str):
+            return False
+        lowered = rtype.strip().lower()
+        return (
+            lowered in {"github_repo", "git_repo", "gitlab_repo", "repo", "repository", "git"}
+            or lowered.endswith(("_repo", "_repository"))
+        )
+
+    @staticmethod
     def _project_to_info(p: Dict) -> Optional[ProjectInfo]:
         pid = p.get("id")
         if not pid:
             return None
         repos: List[str] = []
         for r in (p.get("resources") or []):
-            if not isinstance(r, dict) or (r.get("type") or r.get("resource_type")) not in (None, "github_repo"):
+            if not isinstance(r, dict) or not MulticaStore._is_repo_resource(r):
                 continue
             ref = r.get("resource_ref") if isinstance(r.get("resource_ref"), dict) else {}
-            url = r.get("url") or ref.get("url")
+            url = r.get("url") or r.get("repo_url") or ref.get("url") or ref.get("repo_url")
             if url:
                 repos.append(url)
         return ProjectInfo(id=str(pid), title=p.get("title") or str(pid), repos=repos)
@@ -1346,7 +1359,7 @@ class MulticaStore(WorkItemStore):
         if not isinstance(entry, dict):
             return None
         ref = entry.get("resource_ref") if isinstance(entry.get("resource_ref"), dict) else {}
-        return entry.get("url") or ref.get("url")
+        return entry.get("url") or entry.get("repo_url") or ref.get("url") or ref.get("repo_url")
 
     def _workspace_repo_urls(self) -> set[str]:
         result = self._run_multica(["repo", "list", "--output", "json"])

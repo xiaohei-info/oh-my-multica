@@ -14,8 +14,8 @@ from .. import exit_codes
 from ..output import add_output_flag, hint, print_json, print_table
 from ...core.config import (
     CONFIG_DIR, CONFIG_PATH, DEFAULTS,
-    load_config, resolve_no_submit_runs, resolve_node_nits,
-    resolve_hold_live, resolve_reconcile, resolve_retry,
+    load_config, resolve_base_branch, resolve_code_host, resolve_no_submit_runs,
+    resolve_node_nits, resolve_hold_live, resolve_reconcile, resolve_retry,
 )
 from ...core.amendment import ensure_amendment_apply_complete
 from ...core.acceptance import load_acceptance_doc_file
@@ -256,16 +256,26 @@ def register(parser):
 
 
 
+def _repo_root_for_config(config_path: str) -> str:
+    abs_cfg = os.path.abspath(config_path)
+    parent = os.path.dirname(abs_cfg)
+    if os.path.basename(parent) == CONFIG_DIR:
+        return os.path.dirname(parent)
+    return "."
+
+
 def _assemble_engine(args):
     """config.yaml < OMAC_* env < --engine/--workspace → Engine。
 
     返回 (engine, engine_config)。报错即教学(§2)。
     """
+    config_path = _config_path_for_manifest(args.manifest)
     engine = engine_from_config(
-        _load_config_for_manifest(args.manifest),
+        load_config(config_path),
         engine=getattr(args, "engine", None),
         workspace=getattr(args, "workspace", None),
-        project=getattr(args, "project", None))
+        project=getattr(args, "project", None),
+        engine_extra={"repo_root": _repo_root_for_config(config_path)})
 
     return engine, engine.store.config
 
@@ -1032,12 +1042,14 @@ def _loop_or_single_locked(args, single_round: bool, clock: Optional[_Clock] = N
         system_resume = True
 
     engine, _ = _assemble_engine(args)
-    # 派单前:真实引擎下自动把 config 同步到 main,否则隔离区 agent clone 后读不到。
+    # 派单前:真实引擎下自动把 config 同步到基线分支,否则隔离区 agent clone 后读不到。
     config_path = _config_path_for_manifest(args.manifest)
+    config = load_config(config_path)
+    base_branch = resolve_base_branch(config)
+    remote = resolve_code_host(config)["remote"]
     engine_type = engine.store.config.engine_type
     ensure_on_branch(engine_type=engine_type)
-    ensure_config_synced(config_path, branch="main", engine_type=engine_type)
-    config = load_config(config_path)
+    ensure_config_synced(config_path, branch=base_branch, engine_type=engine_type, remote=remote)
     if system_resume:                          # a code-built amendment left half applied: finish it, then re-check
         resume_system_amendment(engine, manifest, args.manifest, config)
         try:
