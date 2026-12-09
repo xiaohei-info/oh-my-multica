@@ -55,6 +55,8 @@ def _setup_intranet_repo(tmp_path: Path, base_branch: str = "feature/constellati
 
     controller = tmp_path / "controller"
     _git(tmp_path, "clone", str(bare), str(controller))
+    _git(controller, "config", "user.name", "Test User")
+    _git(controller, "config", "user.email", "test@example.test")
     _git(controller, "checkout", "-b", base_branch)
     (controller / "app.txt").write_text("base-v1\n", encoding="utf-8")
     (controller / "README.md").write_text("# Demo\n", encoding="utf-8")
@@ -65,6 +67,8 @@ def _setup_intranet_repo(tmp_path: Path, base_branch: str = "feature/constellati
 
     worker = tmp_path / "worker"
     _git(tmp_path, "clone", str(bare), str(worker))
+    _git(worker, "config", "user.name", "Test User")
+    _git(worker, "config", "user.email", "test@example.test")
     _git(worker, "checkout", base_branch)
     return {"bare": bare, "controller": controller, "worker": worker}
 
