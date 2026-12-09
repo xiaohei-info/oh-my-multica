@@ -201,6 +201,27 @@ Work from the target project's repository root:
 4. Keep `dag run` in the foreground until it returns exit 0 or exit 20. With `--max-rounds` or `--max-minutes`, exit 10 means "still advancing": run the same command again to continue.
 5. Report delivery complete only when exit 0 is returned and the manifest has converged. On exit 20, load `omac guide recovery`; return decisions that change the goal, scope, or accepted risk to the Human.
 
+### Intranet / non-GitHub Git repositories and custom base branches
+
+By default OMAC uses GitHub Pull Requests (`code_host: github`) and synchronizes through `origin/main`. For
+private/intranet Git servers or long-lived feature branches, configure `code_host` and `base_branch` in
+`.omac/config.yaml` (no `gh` CLI or GitHub PR required):
+
+```yaml
+code_host:
+  type: git            # github (default) | git
+  remote: origin       # optional, default origin
+  merge_strategy: merge # optional: merge (default) | ff-only | squash
+base_branch: feature/constellation  # optional, default main (also accepts git.base_branch)
+ci:
+  check_command: pytest -q          # optional; runs inside an isolated worktree at the pushed branch commit
+```
+
+In `code_host: git` mode, Workers push feature branches to the configured remote and pass the branch name
+(or `branch:<name>` / Git web branch URL) to `omac work submit --pr-url`. OMAC runs checks and merges in
+isolated temporary worktrees without touching your checkout, and confirms merge state from the remote via
+`git ls-remote` and `git merge-base --is-ancestor`.
+
 ## Agent Team configuration best practices
 
 oh-my-multica provides built-in templates for planner, orchestrator, worker, reviewer, acceptor, architect,

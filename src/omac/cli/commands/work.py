@@ -228,13 +228,14 @@ def _render_table(output: dict, language: str) -> None:
 
 def _submit(args) -> int:
     """work submit 入口:调 dispatch 左移门,ValidationError → exit 5。"""
+    cfg = config_mod.load_config()
     store = _resolve_store()
     agent_pool = set(store.list_members(store.config.workspace_id))
     try:
         result = submit(
             store,
             args.issue_id,
-            code_host=code_host_for(store.config.engine_type),
+            code_host=code_host_for(store.config.engine_type, config=cfg),
             plan_file=args.plan_file,
             project_rules_file=args.project_rules_file,
             acceptance_file=args.acceptance_file,
@@ -317,8 +318,10 @@ def _run_show(args) -> int:
             f"无法读取 work item '{args.issue_id}' —— {e}"))
 
     identity = _identity_for(item)
-    language = resolve_language(config_mod.load_config())
-    output = build_show_output(item, identity, language=language)
+    cfg = config_mod.load_config()
+    language = resolve_language(cfg)
+    code_host_type = config_mod.resolve_code_host(cfg)["type"]
+    output = build_show_output(item, identity, language=language, code_host_type=code_host_type)
     output["engine_env"] = _store_env(store)
 
     if getattr(args, "output", "json") == "json":

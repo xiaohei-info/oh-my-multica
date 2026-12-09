@@ -78,6 +78,28 @@ def _validate_set_value(key: str, value):
         resolve_language({"language": value})
         return
 
+    if key == "base_branch":
+        config_mod.resolve_base_branch({"base_branch": value})
+        return
+
+    if key == "git.base_branch":
+        config_mod.resolve_base_branch({"git": {"base_branch": value}})
+        return
+
+    if key == "git.remote":
+        config_mod.resolve_code_host({"git": {"remote": value}})
+        return
+
+    if key == "code_host":
+        config_mod.resolve_code_host({"code_host": value})
+        return
+
+    if key.startswith("code_host."):
+        sub = key.split(".", 1)[1]
+        if sub in {"type", "remote", "merge_strategy"}:
+            config_mod.resolve_code_host({"code_host": {sub: value}})
+        return
+
     if key.startswith("retry."):
         sub = key.split(".", 1)[1]
         if sub == "no_submit_runs":

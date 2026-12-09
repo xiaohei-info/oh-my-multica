@@ -13,6 +13,7 @@ from typing import Any
 import yaml
 
 from ..core.acceptance import load_acceptance_doc_file
+from ..core.config import load_config, resolve_base_branch
 from ..core.amendment import (
     amendment_review_binding, apply_amendment as _apply_amendment, manifest_digest as full_manifest_digest, authoring_recovery_node_ids,
     build_reviewed_amendment, parse_proposal, validate_affected, validate_proposal,
@@ -444,11 +445,11 @@ def _validate_inputs(
 
 
 def _manifest_branch(manifest_path: str) -> str:
-    """The branch the manifest is committed on: ``meta.pr_base``, else the nodes' single ``pr_base``, else ``main``."""
+    """The branch the manifest is committed on: ``meta.pr_base``, else the nodes' single ``pr_base``, else configured ``base_branch``."""
     manifest = load_manifest(manifest_path)
     explicit = str(manifest.meta.get("pr_base") or "").strip()
     bases = {n.contract.pr_base for n in manifest.nodes.values() if n.contract and n.contract.pr_base}
-    return explicit or (next(iter(bases)) if len(bases) == 1 else "main")
+    return explicit or (next(iter(bases)) if len(bases) == 1 else resolve_base_branch(load_config()))
 
 
 def _contract(

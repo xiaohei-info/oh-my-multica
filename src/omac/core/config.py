@@ -7,6 +7,8 @@ docs/design/README.md §6:配置与状态一律 YAML 进 git,不用 SQLite。
     engine: multica
     workspace: <id>
     project: <id>                # multica 必填:issue 归入的 project(repo 在 workspace registry)
+    base_branch: main            # 可选(也可写 git.base_branch):同步与默认合并目标基线分支,缺省 main
+    code_host: github            # 可选:github(默认) | git,或映射 { type, remote, merge_strategy }
     roles:
       planner / orchestrator: <agent>
       workers / reviewers: [<agent>, ...]
@@ -121,11 +123,22 @@ DEFAULT_GITHUB_CHECK_COMMAND = "gh pr checks {pr_url}"
 DEFAULT_GITHUB_PENDING_EXIT_CODE = 8
 DEFAULT_GITHUB_MERGE_COMMAND = "gh pr merge {pr_url} --squash --delete-branch"
 
+DEFAULT_BASE_BRANCH = "main"
+DEFAULT_GIT_REMOTE = "origin"
+CODE_HOST_TYPES = ("github", "git")
+GIT_MERGE_STRATEGIES = ("merge", "ff-only", "squash")
+DEFAULT_CODE_HOST = {
+    "type": "github",
+    "remote": DEFAULT_GIT_REMOTE,
+    "merge_strategy": "merge",
+}
 
 # 环境变量回退(docs/design/README.md §5:全局 flag 带 env 回退)
 ENV_ENGINE = "OMAC_ENGINE"
 ENV_WORKSPACE = "OMAC_WORKSPACE_ID"
 ENV_PROJECT = "OMAC_PROJECT_ID"
+ENV_BASE_BRANCH = "OMAC_BASE_BRANCH"
+ENV_CODE_HOST = "OMAC_CODE_HOST"
 
 
 def load_config(path: str = CONFIG_PATH) -> dict:
@@ -451,6 +464,98 @@ def resolve_engine_settings(
     return engine_type, workspace_id, project_id
 
 
+def _validate_git_token(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValidationError(ui(
+            f"{field} must be a non-empty string; got {value!r}",
+            f"{field} 必须是非空字符串,got {value!r}"))
+    cleaned = value.strip()
+    bad = (
+        cleaned.startswith("-")
+        or cleaned.startswith("/")
+        or cleaned.endswith("/")
+        or cleaned.endswith(".")
+        or cleaned.endswith(".lock")
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
+        or any(tok in cleaned for tok in ("..", "@{", "\\", "~", "^", ":", "?", "*", "[", "//"))
+    )
+    if bad:
+        raise ValidationError(ui(
+            f"{field} is not a valid git name: {value!r}",
+            f"{field} 不是合法的 git 名称: {value!r}"))
+    return cleaned
+
+
+def resolve_base_branch(config: dict | None = None) -> str:
+    """解析基线分支: ``OMAC_BASE_BRANCH`` > ``base_branch`` / ``git.base_branch`` > ``main``。"""
+    cfg = config or {}
+    env_branch = os.environ.get(ENV_BASE_BRANCH)
+    if env_branch is not None and env_branch.strip():
+        return _validate_git_token(env_branch, ENV_BASE_BRANCH)
+    top = cfg.get("base_branch")
+    git_block = cfg.get("git")
+    if git_block is not None and not isinstance(git_block, dict):
+        raise ValidationError(ui(
+            f"git must be a YAML mapping; got {type(git_block).__name__}",
+            f"git 配置应为 YAML 映射,got {type(git_block).__name__}"))
+    nested = git_block.get("base_branch") if isinstance(git_block, dict) else None
+    top_clean = _validate_git_token(top, "base_branch") if top is not None else None
+    nested_clean = _validate_git_token(nested, "git.base_branch") if nested is not None else None
+    if top_clean and nested_clean and top_clean != nested_clean:
+        raise ValidationError(ui(
+            f"Conflicting base_branch ({top_clean!r}) and git.base_branch ({nested_clean!r}); set only one.",
+            f"base_branch ({top_clean!r}) 与 git.base_branch ({nested_clean!r}) 冲突,请只保留一个。"))
+    return top_clean or nested_clean or DEFAULT_BASE_BRANCH
+
+
+def resolve_code_host(config: dict | None = None) -> dict[str, str]:
+    """解析 code_host 配置:支持 ``github``(默认) / ``git`` 或映射 ``{type, remote, merge_strategy}``。"""
+    cfg = config or {}
+    raw = cfg.get("code_host")
+    git_block = cfg.get("git")
+    if git_block is not None and not isinstance(git_block, dict):
+        raise ValidationError(ui(
+            f"git must be a YAML mapping; got {type(git_block).__name__}",
+            f"git 配置应为 YAML 映射,got {type(git_block).__name__}"))
+
+    resolved = dict(DEFAULT_CODE_HOST)
+    if isinstance(git_block, dict) and git_block.get("remote") is not None:
+        resolved["remote"] = _validate_git_token(git_block["remote"], "git.remote")
+
+    if isinstance(raw, str):
+        resolved["type"] = raw.strip().lower()
+    elif isinstance(raw, dict):
+        if raw.get("type") is not None:
+            if not isinstance(raw["type"], str):
+                raise ValidationError(ui(
+                    f"code_host.type must be a string; got {type(raw['type']).__name__}",
+                    f"code_host.type 必须是字符串,got {type(raw['type']).__name__}"))
+            resolved["type"] = raw["type"].strip().lower()
+        if raw.get("remote") is not None:
+            resolved["remote"] = _validate_git_token(raw["remote"], "code_host.remote")
+        if raw.get("merge_strategy") is not None:
+            strategy = raw["merge_strategy"]
+            if not isinstance(strategy, str) or strategy.strip().lower() not in GIT_MERGE_STRATEGIES:
+                raise ValidationError(ui(
+                    f"code_host.merge_strategy must be one of {', '.join(GIT_MERGE_STRATEGIES)}; got {strategy!r}",
+                    f"code_host.merge_strategy 必须是 {' / '.join(GIT_MERGE_STRATEGIES)} 之一,got {strategy!r}"))
+            resolved["merge_strategy"] = strategy.strip().lower()
+    elif raw is not None:
+        raise ValidationError(ui(
+            f"code_host must be a string ({', '.join(CODE_HOST_TYPES)}) or YAML mapping; got {type(raw).__name__}",
+            f"code_host 必须是字符串({' / '.join(CODE_HOST_TYPES)})或 YAML 映射,got {type(raw).__name__}"))
+
+    env_type = os.environ.get(ENV_CODE_HOST)
+    if env_type is not None and env_type.strip():
+        resolved["type"] = env_type.strip().lower()
+
+    if resolved["type"] not in CODE_HOST_TYPES:
+        raise ValidationError(ui(
+            f"code_host must be one of {', '.join(CODE_HOST_TYPES)}; got {resolved['type']!r}",
+            f"code_host 必须是 {' / '.join(CODE_HOST_TYPES)} 之一,got {resolved['type']!r}"))
+    return resolved
+
+
 def _has_github_workflow(root: str | os.PathLike = ".") -> bool:
     workflows = Path(root) / ".github" / "workflows"
     if not workflows.is_dir():
@@ -459,10 +564,11 @@ def _has_github_workflow(root: str | os.PathLike = ".") -> bool:
 
 
 def get_ci_config(config: dict, root: str | os.PathLike = ".") -> dict | None:
-    """返回 ci 配置块;未显式配置时按 .github/workflows 自动判断。
+    """返回 ci 配置块;未显式配置时按 code_host 与 .github/workflows 自动判断。
 
     docs/design/README.md §6/§7.3:ci 可选。显式 check_command 最高优先级;未配置时,
-    若仓库存在 GitHub Actions workflow,默认用 gh pr checks;否则跳过 CI。
+    code_host=git 不自动触发 gh pr checks(返回 None 跳过 CI);code_host=github 且仓库存在
+    GitHub Actions workflow 时默认用 gh pr checks,否则跳过 CI。
     check_command 是带 {pr_url} 占位的模板命令,subprocess 执行,退出码即结论。
     可选 pending_exit_code:命令以该退出码结束表示"检查仍在进行",节点留在原处、下一轮再观察
     (timeout_minutes 从首次 pending 起算);不配置则命令是阻塞式的,退出码只有通过/失败两种。
@@ -470,6 +576,8 @@ def get_ci_config(config: dict, root: str | os.PathLike = ".") -> dict | None:
     ci = config.get("ci")
     if isinstance(ci, dict) and ci.get("check_command"):
         return ci
+    if resolve_code_host(config)["type"] == "git":
+        return None
     if not _has_github_workflow(root):
         return None
     timeout = ci.get("timeout_minutes", 30) if isinstance(ci, dict) else 30
@@ -481,14 +589,17 @@ def get_ci_config(config: dict, root: str | os.PathLike = ".") -> dict | None:
 
 
 def get_merge_config(config: dict) -> dict | None:
-    """返回 merge 配置块;未显式配置时默认用 gh pr merge。
+    """返回 merge 配置块;显式 command 最高优先级,否则按 code_host 选择默认合并方式。
 
     docs/design/README.md §7.3:reviewer pass 后应进入自动合并门。显式 command 最高优先级;
-    未配置或 command 为空时使用 GitHub CLI 默认命令。命令退出码仅表示请求结果；
-    合入结论必须由引擎随后观察远端 PR。
+    code_host=github 未配置时使用 GitHub CLI 默认命令;code_host=git 未配置时返回空 command,
+    由 GitCodeHost 在隔离 worktree 中执行干净的 Git 合并。命令退出码仅表示请求结果；
+    合入结论必须由引擎随后观察远端状态。
     """
     merge = config.get("merge")
     if isinstance(merge, dict) and merge.get("command"):
         return merge
     timeout = merge.get("timeout_minutes", 30) if isinstance(merge, dict) else 30
+    if resolve_code_host(config)["type"] == "git":
+        return {"command": "", "timeout_minutes": timeout}
     return {"command": DEFAULT_GITHUB_MERGE_COMMAND, "timeout_minutes": timeout}

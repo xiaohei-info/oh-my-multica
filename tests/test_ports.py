@@ -5,6 +5,7 @@ import pytest
 
 from omac.engines import create_engine
 from omac.engines.codehost import CodeHost
+from omac.engines.git_codehost import GitCodeHost
 from omac.engines.github import GitHubCodeHost
 from omac.engines.models import EngineConfig
 from omac.engines.runtime import AgentRuntime
@@ -27,3 +28,7 @@ def test_ports_do_not_overlap():
 
 def test_github_adapter_is_a_code_host():
     assert issubclass(GitHubCodeHost, CodeHost)
+
+
+def test_git_adapter_is_a_code_host():
+    assert issubclass(GitCodeHost, CodeHost) and not inspect.isabstract(GitCodeHost)

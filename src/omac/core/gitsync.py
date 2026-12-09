@@ -106,16 +106,16 @@ def _has_unpushed_files(repo_root: str, paths) -> bool:
 
 
 def _path_matches_remote_tracking(
-    repo_root: str, path: str, branch: str,
+    repo_root: str, path: str, branch: str, remote: str = "origin",
 ) -> bool:
-    """只读比较 HEAD 与本地 origin/<branch> 快照中的同一文件 blob。"""
+    """只读比较 HEAD 与本地 <remote>/<branch> 快照中的同一文件 blob。"""
     relative = _repo_relative_path(repo_root, path)
     local = _run(repo_root, "rev-parse", f"HEAD:{relative}")
-    remote = _run(repo_root, "rev-parse", f"origin/{branch}:{relative}")
+    remote_ref = _run(repo_root, "rev-parse", f"{remote}/{branch}:{relative}")
     return (
         local.returncode == 0
-        and remote.returncode == 0
-        and local.stdout.strip() == remote.stdout.strip()
+        and remote_ref.returncode == 0
+        and local.stdout.strip() == remote_ref.stdout.strip()
     )
 
 
@@ -251,8 +251,9 @@ def _retry_files_push(paths, repo_root: str) -> SyncFailure | None:
 
 
 def ensure_config_synced(config_path: str, branch: str = "main",
-                         repo_root: str = ".", engine_type=None) -> None:
-    """派单前把 config 同步到 origin/<branch>:脏就自动 commit+push。
+                         repo_root: str = ".", engine_type=None,
+                         remote: str = "origin") -> None:
+    """派单前把 config 同步到 <remote>/<branch>:脏就自动 commit+push。
 
     config 是 omac 自有状态,不该让用户手动 commit+push——脏就当场提交,已提交没推就
     补推,幂等静默。只在两种「omac 无法自动修复」时才硬报错:
@@ -280,22 +281,22 @@ def ensure_config_synced(config_path: str, branch: str = "main",
                 f"Automatic configuration commit failed: {r.stderr.strip()}",
                 f"config 自动提交失败: {r.stderr.strip()}"))
 
-    # 已知 origin/<branch> 快照包含相同 config blob 时无需联网重复 push。
+    # 已知 <remote>/<branch> 快照包含相同 config blob 时无需联网重复 push。
     # resume 只消费既有配置；网络离线不应阻断一个已同步的幂等续跑。
-    if _path_matches_remote_tracking(repo_root, config_path, branch):
+    if _path_matches_remote_tracking(repo_root, config_path, branch, remote=remote):
         log.info(logsetup.EVT_CONFIG_SYNCED, path=shown, branch=branch)
         return
 
     # 本地 config 与远端跟踪快照不同，补推已提交但未推送的配置。
-    r = _run(repo_root, "push", "origin", branch)
+    r = _run(repo_root, "push", remote, branch)
     if r.returncode != 0:
         raise ValidationError(ui(
-            f"Could not push configuration to origin/{branch}; isolated agents would clone stale state.\n"
+            f"Could not push configuration to {remote}/{branch}; isolated agents would clone stale state.\n"
             f"  {r.stderr.strip()}\n"
-            f"  The remote may have diverged. Run `git pull --rebase origin {branch}` and retry.",
-            f"config push 到 origin/{branch} 失败 —— 隔离区 agent 会 clone 到旧版。\n"
+            f"  The remote may have diverged. Run `git pull --rebase {remote} {branch}` and retry.",
+            f"config push 到 {remote}/{branch} 失败 —— 隔离区 agent 会 clone 到旧版。\n"
             f"  {r.stderr.strip()}\n"
-            f"  远程可能已分叉,先 `git pull --rebase origin {branch}` 再重试"))
+            f"  远程可能已分叉,先 `git pull --rebase {remote} {branch}` 再重试"))
     log.info(logsetup.EVT_CONFIG_SYNCED, path=shown, branch=branch)
 
 

@@ -642,7 +642,7 @@ async function renderDetail(key){
       '<dt>worker</dt><dd>'+esc(n.worker||"—")+'</dd>'+
       '<dt>reviewer</dt><dd>'+esc(n.reviewer||"—")+'</dd>'+
       '<dt>work_item_id</dt><dd>'+esc(n.work_item_id||"—")+'</dd>'+
-      '<dt>pr_url</dt><dd>'+(n.pr_url?'<a class="ext" href="'+esc(n.pr_url)+'" target="_blank" rel="noopener">'+esc(n.pr_url)+'</a>':"—")+'</dd>'+
+      '<dt>pr_url</dt><dd>'+(n.pr_url?(/^https?:\/\//.test(n.pr_url)?'<a class="ext" href="'+esc(n.pr_url)+'" target="_blank" rel="noopener">'+esc(n.pr_url)+'</a>':'<code>'+esc(n.pr_url)+'</code>'):"—")+'</dd>'+
       '<dt>'+copy("dependencies")+'</dt><dd>'+((n.blocked_by||[]).join(", ")||copy("none"))+'</dd>'+
     '</dl>'+
     '<div class="detail-loading" id="detail-extra" role="status" aria-live="polite">'+
@@ -703,7 +703,7 @@ function renderAnomaly(s){
     '<div class="anomaly-card '+(n.status==="blocked"?"blocked":"")+'">'+
       '<span class="state hl-'+esc(n.status)+'">'+stateLabel(n.status)+' · '+esc(n.key)+'</span>'+
       '<div class="reason">'+copy("reason")+': '+esc(n.reason||"—")+'</div>'+
-      (n.pr_url?'<div class="small">PR: <a class="ext" href="'+esc(n.pr_url)+'" target="_blank" rel="noopener">'+esc(n.pr_url)+'</a></div>':"")+
+      (n.pr_url?'<div class="small">PR: '+(/^https?:\/\//.test(n.pr_url)?'<a class="ext" href="'+esc(n.pr_url)+'" target="_blank" rel="noopener">'+esc(n.pr_url)+'</a>':'<code>'+esc(n.pr_url)+'</code>')+'</div>':"")+
       (n.work_item_id?'<div class="muted">work_item_id: '+esc(n.work_item_id)+'</div>':"")+
       (n.evidence_summary?'<div class="muted">review_verdict: '+esc(n.evidence_summary.review_verdict||"—")+'</div>':"")+
     '</div>';

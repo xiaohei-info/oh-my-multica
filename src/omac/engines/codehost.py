@@ -48,3 +48,7 @@ class CodeHost(ABC):
         self, pr_url: str,
     ) -> PullRequestReadiness | PullRequestReadinessFailure:
         """读取 PR draft/open 事实，供 develop authoring 的交付前置门使用。"""
+
+    def requires_readiness_check(self, pr_url: str) -> bool:
+        """该代码托管适配器是否需要对 ``pr_url`` 执行交付前 readiness 检查。"""
+        return bool(isinstance(pr_url, str) and pr_url.strip())

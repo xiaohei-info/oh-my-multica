@@ -11,7 +11,14 @@ import os
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-from ..core.config import DEFAULTS, ENV_ENGINE, ENV_WORKSPACE, resolve_engine_settings
+from ..core.config import (
+    DEFAULTS,
+    ENV_ENGINE,
+    ENV_WORKSPACE,
+    resolve_base_branch,
+    resolve_code_host,
+    resolve_engine_settings,
+)
 from ..errors import ValidationError
 from ..i18n import ui
 from .models import (
@@ -49,12 +56,25 @@ def _unknown_engine(engine_type: str) -> ValidationError:
         f"未知引擎类型 '{engine_type}',可选: {', '.join(ENGINE_TYPES)}。{removed}"))
 
 
-def code_host_for(engine_type: str) -> CodeHost:
-    """The code-host adapter that belongs with a work-item engine type."""
-    if engine_type == "multica":
-        from .github import GitHubCodeHost
-        return GitHubCodeHost()
-    raise _unknown_engine(engine_type)
+def code_host_for(
+    engine_type: str,
+    config: Mapping[str, Any] | None = None,
+) -> CodeHost:
+    """The code-host adapter that belongs with a work-item engine type and config."""
+    if engine_type != "multica":
+        raise _unknown_engine(engine_type)
+    cfg = dict(config or {})
+    host_cfg = resolve_code_host(cfg)
+    if host_cfg["type"] == "git":
+        from .git_codehost import GitCodeHost
+        return GitCodeHost(
+            base_branch=resolve_base_branch(cfg),
+            remote=host_cfg["remote"],
+            repo_root=cfg.get("repo_root") or ".",
+            merge_strategy=host_cfg["merge_strategy"],
+        )
+    from .github import GitHubCodeHost
+    return GitHubCodeHost()
 
 
 def create_engine(engine_type: str, config: EngineConfig) -> Engine:
@@ -62,7 +82,11 @@ def create_engine(engine_type: str, config: EngineConfig) -> Engine:
     if engine_type == "multica":
         from .multica import MulticaRuntime, MulticaStore
         store = MulticaStore(config)
-        return Engine(store=store, runtime=MulticaRuntime(store), code_host=code_host_for(engine_type))
+        return Engine(
+            store=store,
+            runtime=MulticaRuntime(store),
+            code_host=code_host_for(engine_type, config.extra),
+        )
     raise _unknown_engine(engine_type)
 
 
@@ -90,6 +114,9 @@ def engine_from_config(
     extra = dict(config.get("engine_extra") or {})
     if config.get("workspace_slug"):
         extra["workspace_slug"] = config["workspace_slug"]
+    for key in ("code_host", "base_branch", "git"):
+        if key in config:
+            extra[key] = config[key]
     extra.update(engine_extra or {})
     return create_engine(engine_type, EngineConfig(
         engine_type=engine_type, workspace_id=workspace_id, project_id=project_id,

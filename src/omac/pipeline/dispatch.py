@@ -556,7 +556,9 @@ def _show_blocker_control(item: Any, kind: TaskKind, phase: TaskPhase, control: 
         control["blocker_report_template"] = scope_gap_template(item)
 
 
-def build_show_output(item: Any, identity: str, *, language: str = EN) -> Dict[str, Any]:
+def build_show_output(
+    item: Any, identity: str, *, language: str = EN, code_host_type: str = "github",
+) -> Dict[str, Any]:
     """构建 work show 的 Agent-first 完整事实包。
 
     参数:
@@ -595,9 +597,20 @@ def build_show_output(item: Any, identity: str, *, language: str = EN) -> Dict[s
     if source_refs:
         context["source_issues"] = source_refs
 
-    protocol = _next_action(kind, phase, language)
+    if code_host_type == "git" and kind == TaskKind.DEVELOP and phase == TaskPhase.AUTHORING:
+        protocol = t("work.protocol.develop_git", language=language) + "\n" + t(
+            "work.protocol.command_terminal", language=language)
+    else:
+        protocol = _next_action(kind, phase, language)
+        if code_host_type == "git" and kind == TaskKind.DEVELOP and phase == TaskPhase.REVIEW:
+            protocol += "\n" + t("work.protocol.review_git", language=language)
     issue_key = getattr(item, "identifier", None)
-    if kind == TaskKind.DEVELOP and phase == TaskPhase.AUTHORING and issue_key:
+    if (
+        code_host_type != "git"
+        and kind == TaskKind.DEVELOP
+        and phase == TaskPhase.AUTHORING
+        and issue_key
+    ):
         protocol += "\n" + t(
             "work.protocol.pr_link", language=language, issue_key=issue_key)
     if retry is not None:
@@ -903,50 +916,66 @@ def _is_github_pr_url(pr_url: str) -> bool:
 def _validate_pr_ready_for_handoff(
     code_host: CodeHost | None, pr_url: str,
 ) -> Optional[PullRequestReadiness]:
-    """worker 交付前置门:GitHub PR 必须不是 draft,否则不进入 CI/review/merge。"""
-    if not _is_github_pr_url(pr_url):
-        return None
+    """worker 交付前置门:校验代码托管侧交付对象已就绪(非 draft、OPEN、无冲突)。"""
     if code_host is None:
+        if not _is_github_pr_url(pr_url):
+            return None
         raise ValidationError(ui(
             "A develop delivery needs a code host to check its pull request, but none was provided.",
             "develop 交付需要代码托管适配器来检查 PR，但未提供。"))
+    checker = getattr(code_host, "requires_readiness_check", None)
+    if callable(checker):
+        if not checker(pr_url):
+            return None
+    elif not _is_github_pr_url(pr_url):
+        return None
     readiness = code_host.read_pull_request_readiness(pr_url)
     if isinstance(readiness, PullRequestReadinessFailure):
         if readiness.category == PullRequestReadinessFailureKind.MISSING_CLI:
+            if _is_github_pr_url(pr_url):
+                raise ValidationError(ui(
+                    "PR readiness checks require gh CLI. Install it, sign in, and retry: "
+                    "brew install gh && gh auth login",
+                    "PR ready 检查需要 gh CLI。请安装并登录后重试: "
+                    "brew install gh && gh auth login"))
             raise ValidationError(ui(
-                "GitHub PR readiness checks require gh CLI. Install it, sign in, and retry: "
-                "brew install gh && gh auth login",
-                "GitHub PR ready 检查需要 gh CLI。请安装并登录后重试: "
-                "brew install gh && gh auth login"))
+                f"PR/branch readiness check failed because required CLI is missing: {readiness.detail}",
+                f"PR/分支 ready 检查失败，缺少必需 CLI: {readiness.detail}"))
         if readiness.category == PullRequestReadinessFailureKind.TIMEOUT:
             raise ValidationError(ui(
-                f"GitHub PR readiness check timed out: {pr_url}. Verify network and GitHub access.",
-                f"GitHub PR ready 检查超时: {pr_url}。请确认网络/GitHub 可达后重试。"))
+                f"PR/branch readiness check timed out: {pr_url}. Verify network and remote access.",
+                f"PR/分支 ready 检查超时: {pr_url}。请确认网络和远端仓库可达后重试。"))
         if readiness.category in {
             PullRequestReadinessFailureKind.COMMAND,
             PullRequestReadinessFailureKind.MALFORMED,
         }:
             raise ValidationError(ui(
-                f"GitHub PR readiness check failed: {pr_url}\n{readiness.detail}",
-                f"GitHub PR ready 检查失败: {pr_url}\n{readiness.detail}"))
+                f"PR/branch readiness check failed: {pr_url}\n{readiness.detail}",
+                f"PR/分支 ready 检查失败: {pr_url}\n{readiness.detail}"))
         raise ValidationError(ui(
-            f"GitHub PR readiness result is unknown and cannot be trusted: {pr_url}",
-            f"GitHub PR readiness 结果类型未知，不能信任: {pr_url}"))
+            f"PR/branch readiness result is unknown and cannot be trusted: {pr_url}",
+            f"PR/分支 readiness 结果类型未知，不能信任: {pr_url}"))
     if not isinstance(readiness, PullRequestReadiness):
         raise ValidationError(ui(
-            f"GitHub PR readiness result is malformed and cannot be trusted: {pr_url}",
-            f"GitHub PR readiness 结果格式错误，不能信任: {pr_url}"))
+            f"PR/branch readiness result is malformed and cannot be trusted: {pr_url}",
+            f"PR/分支 readiness 结果格式错误，不能信任: {pr_url}"))
     if readiness.is_draft:
         raise ValidationError(ui(
-            f"GitHub PR is still a draft and cannot enter CI/review/merge: {pr_url}\n"
-            "Run `gh pr ready <pr-url>` or mark it ready for review on GitHub.",
-            f"GitHub PR 仍是 draft,不能交付给下游 CI/review/merge: {pr_url}\n"
-            "请先执行 `gh pr ready <pr-url>` 或在 GitHub 页面 Mark ready for review。"))
+            f"PR is still a draft and cannot enter CI/review/merge: {pr_url}\n"
+            "Run `gh pr ready <pr-url>` or mark it ready for review before submitting.",
+            f"PR 仍是 draft,不能交付给下游 CI/review/merge: {pr_url}\n"
+            "请先执行 `gh pr ready <pr-url>` 或标记为 ready for review 后重试。"))
     state = readiness.state
+    if state == "CONFLICTING":
+        raise ValidationError(ui(
+            f"Delivery branch has merge conflicts with its base branch and cannot be delivered: {pr_url}\n"
+            "Rebase or merge the base branch, resolve conflicts, push, and submit again.",
+            f"交付分支与基线分支存在合并冲突，不能交付: {pr_url}\n"
+            "请先 rebase/merge 基线分支解决冲突并推送后再提交。"))
     if state and state != "OPEN":
         raise ValidationError(ui(
-            f"GitHub PR is not OPEN and cannot be delivered: {pr_url} (state={state})",
-            f"GitHub PR 状态不是 OPEN,不能交付: {pr_url} (state={state})"))
+            f"Delivery PR/branch is not OPEN and cannot be delivered: {pr_url} (state={state})",
+            f"交付 PR/分支状态不是 OPEN,不能交付: {pr_url} (state={state})"))
     return readiness
 
 

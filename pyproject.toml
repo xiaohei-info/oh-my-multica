@@ -87,5 +87,5 @@ id = "adapters-via-factory"
 name = "Concrete engine adapters are assembled only by the omac.engines factory"
 type = "forbidden"
 source_modules = ["omac.web", "omac.cli", "omac.pipeline", "omac.core"]
-forbidden_modules = ["omac.engines.multica", "omac.engines.github"]
+forbidden_modules = ["omac.engines.multica", "omac.engines.github", "omac.engines.git_codehost"]
 allow_indirect_imports = true
