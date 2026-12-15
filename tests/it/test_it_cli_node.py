@@ -379,7 +379,7 @@ def test_a_retry_recovers_the_rejection_from_the_review_comments_when_the_issue_
 def test_a_retry_of_a_delivery_from_before_handoffs_existed_binds_the_old_evidence_to_a_new_worker_generation(kit, node, tmp_path):
     legacy_contract = Contract(objective="fix the rejected delivery", acceptance=["works"], non_goals=["no scope creep"],
                                verification_commands=["pytest -q"], pr_base="main", coverage_gate=0)
-    old_pr = f"https://example.test/pr/{uuid.uuid4().hex[:8]}"
+    old_pr = f"https://github.com/acme/repo/pull/{uuid.uuid4().int % 10**8}"   # a reference the code host can verify
     kit.pr(old_pr)
     old_verification = {"commands": [{"cmd": "pytest -q", "exit_code": 0, "business_tests": [
         {"acceptance": "works", "test": "tests/test_delivery.py::test_old"}]}], "integration_gates": [{"name": "smoke", "commands": []}], "pr_base": "main", "coverage": 100}
