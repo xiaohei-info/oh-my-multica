@@ -98,9 +98,16 @@ def _render_parse_error(parser, message: str, namespace) -> bool:
     return True
 
 
+def _located_config() -> tuple[dict, str]:
+    """定位到的配置与其仓库根:沙箱 workdir/<repo>/ 布局下,git 须在仓库根而非 cwd 执行。"""
+    path = config_mod.find_config_path()
+    return config_mod.load_config(path), config_mod.repo_root_for_config(path)
+
+
 def _resolve_engine():
     """config < env 解析引擎配置,返回 Engine。"""
-    return engine_from_config(config_mod.load_config())
+    cfg, repo_root = _located_config()
+    return engine_from_config(cfg, engine_extra={"repo_root": repo_root})
 
 
 def _resolve_store():
@@ -228,14 +235,14 @@ def _render_table(output: dict, language: str) -> None:
 
 def _submit(args) -> int:
     """work submit 入口:调 dispatch 左移门,ValidationError → exit 5。"""
-    cfg = config_mod.load_config()
+    cfg, repo_root = _located_config()
     store = _resolve_store()
     agent_pool = set(store.list_members(store.config.workspace_id))
     try:
         result = submit(
             store,
             args.issue_id,
-            code_host=code_host_for(store.config.engine_type, config=cfg),
+            code_host=code_host_for(store.config.engine_type, config={**cfg, "repo_root": repo_root}),
             plan_file=args.plan_file,
             project_rules_file=args.project_rules_file,
             acceptance_file=args.acceptance_file,

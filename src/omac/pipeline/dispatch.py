@@ -895,7 +895,7 @@ def _validate_amendment_authoring(amendment_file: str) -> str:
 
 def _validate_develop_authoring(
     code_host: CodeHost | None, pr_url: str, verification_file: str, item: WorkItem
-) -> tuple[Dict[str, Any], Optional[PullRequestReadiness]]:
+) -> tuple[Dict[str, Any], PullRequestReadiness]:
     """develop × authoring 左移校验:复用 P2.2 validate_worker_evidence。"""
     readiness = _validate_pr_ready_for_handoff(code_host, pr_url)
     verification = _parse_structured(verification_file)
@@ -915,20 +915,28 @@ def _is_github_pr_url(pr_url: str) -> bool:
 
 def _validate_pr_ready_for_handoff(
     code_host: CodeHost | None, pr_url: str,
-) -> Optional[PullRequestReadiness]:
-    """worker 交付前置门:校验代码托管侧交付对象已就绪(非 draft、OPEN、无冲突)。"""
+) -> PullRequestReadiness:
+    """worker 交付前置门:校验代码托管侧交付对象已就绪(非 draft、OPEN、无冲突)且有 head。
+
+    Fail-closed:Loop 只把带 head_sha 的提交算作交付(decide_worker.handoff_has_new_delivery),
+    无法核实或没有 head 的交付在这里就拒绝,不写入元数据。
+    """
     if code_host is None:
-        if not _is_github_pr_url(pr_url):
-            return None
         raise ValidationError(ui(
             "A develop delivery needs a code host to check its pull request, but none was provided.",
             "develop 交付需要代码托管适配器来检查 PR，但未提供。"))
     checker = getattr(code_host, "requires_readiness_check", None)
-    if callable(checker):
-        if not checker(pr_url):
-            return None
-    elif not _is_github_pr_url(pr_url):
-        return None
+    if not (checker(pr_url) if callable(checker) else _is_github_pr_url(pr_url)):
+        raise ValidationError(ui(
+            f"The configured code host cannot verify this delivery reference: {pr_url}\n"
+            "A GitHub code host accepts only https://github.com/<owner>/<repo>/pull/<n>. For a Git branch "
+            "delivery (`branch:<name>`), no `code_host: git` configuration was found: run omac inside the "
+            "repository that holds .omac/config.yaml (e.g. `cd <repo> && omac work submit ...`), "
+            "or set it with `omac config set code_host git`.",
+            f"当前代码托管适配器无法核实该交付引用: {pr_url}\n"
+            "GitHub 适配器只接受 https://github.com/<owner>/<repo>/pull/<n>。Git 分支交付(`branch:<name>`)"
+            "未找到 `code_host: git` 配置:请在含 .omac/config.yaml 的仓库目录内运行 omac"
+            "(如 `cd <repo> && omac work submit ...`),或用 `omac config set code_host git` 配置。"))
     readiness = code_host.read_pull_request_readiness(pr_url)
     if isinstance(readiness, PullRequestReadinessFailure):
         if readiness.category == PullRequestReadinessFailureKind.MISSING_CLI:
@@ -976,6 +984,11 @@ def _validate_pr_ready_for_handoff(
         raise ValidationError(ui(
             f"Delivery PR/branch is not OPEN and cannot be delivered: {pr_url} (state={state})",
             f"交付 PR/分支状态不是 OPEN,不能交付: {pr_url} (state={state})"))
+    if not str(readiness.head_sha or "").strip():
+        raise ValidationError(ui(
+            f"Could not read the head commit of the delivery: {pr_url}. A delivery without a head SHA "
+            "cannot be handed off; push the branch and submit again.",
+            f"读不到交付的 head commit: {pr_url}。没有 head SHA 的交付不能交接;请推送分支后重新提交。"))
     return readiness
 
 
@@ -1237,11 +1250,9 @@ def _submit_develop(store, issue_id, item, kind, phase, a: _SubmitArgs) -> Submi
         verification, readiness = _validate_develop_authoring(
             a.code_host, a.pr_url, a.verification_file, item)
         verification_source = _read_text(a.verification_file)
-        pr_head_sha = readiness.head_sha if readiness is not None else None
+        pr_head_sha = readiness.head_sha
         _refuse_unmoved_head(current, pr_head_sha)
-        artifacts = {"pr_url": a.pr_url}
-        if pr_head_sha:
-            artifacts["head_sha"] = pr_head_sha
+        artifacts = {"pr_url": a.pr_url, "head_sha": pr_head_sha}
         fresh = store.observe_work_item_control(issue_id).work_item
         if fresh.decision_required:
             raise NeedsDecision('Resolve the current Worker decision before submitting', report=fresh.decision_required)

@@ -14,7 +14,7 @@ from .. import exit_codes
 from ..output import add_output_flag, hint, print_json, print_table
 from ...core.config import (
     CONFIG_DIR, CONFIG_PATH, DEFAULTS,
-    load_config, resolve_base_branch, resolve_code_host, resolve_no_submit_runs,
+    load_config, repo_root_for_config, resolve_base_branch, resolve_code_host, resolve_no_submit_runs,
     resolve_node_nits, resolve_hold_live, resolve_reconcile, resolve_retry,
 )
 from ...core.amendment import ensure_amendment_apply_complete
@@ -255,15 +255,6 @@ def register(parser):
     add_output_flag(accept_nits, default="json")
 
 
-
-def _repo_root_for_config(config_path: str) -> str:
-    abs_cfg = os.path.abspath(config_path)
-    parent = os.path.dirname(abs_cfg)
-    if os.path.basename(parent) == CONFIG_DIR:
-        return os.path.dirname(parent)
-    return "."
-
-
 def _assemble_engine(args):
     """config.yaml < OMAC_* env < --engine/--workspace → Engine。
 
@@ -275,7 +266,7 @@ def _assemble_engine(args):
         engine=getattr(args, "engine", None),
         workspace=getattr(args, "workspace", None),
         project=getattr(args, "project", None),
-        engine_extra={"repo_root": _repo_root_for_config(config_path)})
+        engine_extra={"repo_root": repo_root_for_config(config_path)})
 
     return engine, engine.store.config
 

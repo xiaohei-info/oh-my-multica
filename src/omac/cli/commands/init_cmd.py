@@ -56,7 +56,7 @@ def _copy(english: str, chinese: str) -> str:
 
 
 def register(parser):
-    language = resolve_language(config_mod.load_config())
+    language = config_mod.configured_language()
     parser.add_argument("--check", action="store_true", help=t("init.help.check", language=language))
     parser.add_argument("--engine", choices=list(ENGINE_TYPES), help=t("init.help.engine", language=language))
     parser.add_argument("--workspace", help=t("init.help.workspace", language=language))

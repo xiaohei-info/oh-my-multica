@@ -10,6 +10,13 @@ This file records public changes to oh-my-multica. The format follows
 
 ### Fixed
 
+- **omac finds the repository config from an Agent sandbox parent directory.** When no `.omac/config.yaml` exists in the
+  current directory or its ancestors, the one first-level subdirectory that has one (sandbox layout `workdir/<repo>/`) is used,
+  and its repository root becomes the git working directory of the `code_host: git` adapter. Several subdirectories with a
+  config exit 5 instead of guessing; `omac config set` writes the config it found.
+- **`omac work submit` for develop fails closed without a verifiable head.** A delivery reference the code host cannot check
+  (e.g. `branch:<name>` on the default GitHub code host) or a readiness result without a head SHA now exits 5 and writes
+  nothing, instead of returning `ok: true` with a delivery the Loop would count as `finished-without-submit`.
 - `omac dag amend propose --blocked-node <node>` no longer exits 5 when `<node>` holds a `worker-decision-required`. The #193
   takeover only worked at `accept`, because the propose admission refused the decision first. Admission now defers to
   `validate_affected`, which runs when the proposal is produced and again at accept: the amendment must resume the node
