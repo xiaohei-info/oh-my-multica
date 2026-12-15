@@ -8,6 +8,26 @@ This file records public changes to oh-my-multica. The format follows
 
 ## [Unreleased]
 
+## [3.0.8] — 2026-12-15
+
+### Added
+
+- **Intranet Git branch code host (`code_host: git`) and configurable `base_branch`.** Teams using non-GitHub / intranet Git remotes can now deliver and merge via branches with a configurable base branch instead of GitHub PRs (#201).
+
+### Changed
+
+- **`node retry|abandon|accept|accept-nits|hold|release` and `defect report|grant|resolve` no longer need the running `dag run` stopped.**
+  When a `dag run` holds the manifest write lock (previously exit 5), the command is queued in a host-local spool and the
+  runner applies it at its next tick boundary under the same lock, with the same command code and preconditions, then writes
+  a receipt; the command waits for it and replays the runner's stdout / stderr / exit code. New flags `--no-wait` (return once
+  queued) and `--wait-timeout` (default 600 s; exit 10, the write stays queued). With no runner the behaviour is unchanged. An
+  application interrupted by a crash is reported as unknown and never replayed.
+
+- CI observation no longer blocks the tick. The default CI command is now `gh pr checks {pr_url}` (no `--watch`); exit code
+  8 (`ci.pending_exit_code`) means the checks are still running, so the node stays in place, other nodes keep being
+  dispatched and defects keep being routed, and the check is observed again next tick. `ci.timeout_minutes` counts from the
+  first pending observation. A custom `ci.check_command` stays blocking unless `ci.pending_exit_code` is set.
+
 ### Fixed
 
 - **omac finds the repository config from an Agent sandbox parent directory.** When no `.omac/config.yaml` exists in the
@@ -39,22 +59,6 @@ This file records public changes to oh-my-multica. The format follows
   count verified; a damaged reference fails closed). Inline values written by older versions still read. Other work-item metadata
   that is not DAG-size dependent (`artifacts`, `owner_answer`, …) stays inline; an over-budget write blocks only that node.
 
-### Changed
-
-- **`node retry|abandon|accept|accept-nits|hold|release` and `defect report|grant|resolve` no longer need the running `dag run` stopped.**
-  When a `dag run` holds the manifest write lock (previously exit 5), the command is queued in a host-local spool and the
-  runner applies it at its next tick boundary under the same lock, with the same command code and preconditions, then writes
-  a receipt; the command waits for it and replays the runner's stdout / stderr / exit code. New flags `--no-wait` (return once
-  queued) and `--wait-timeout` (default 600 s; exit 10, the write stays queued). With no runner the behaviour is unchanged. An
-  application interrupted by a crash is reported as unknown and never replayed.
-
-- CI observation no longer blocks the tick. The default CI command is now `gh pr checks {pr_url}` (no `--watch`); exit code
-  8 (`ci.pending_exit_code`) means the checks are still running, so the node stays in place, other nodes keep being
-  dispatched and defects keep being routed, and the check is observed again next tick. `ci.timeout_minutes` counts from the
-  first pending observation. A custom `ci.check_command` stays blocking unless `ci.pending_exit_code` is set.
-
-### Fixed
-
 - Paths and branch names in committed content: `pending_human_amendment.file`, the amendment apply ledger's `amendment_file`, the
   system-amendment intent's `file` and the config-sync commit subject / `config_synced` log no longer carry machine paths. They are
   repo-relative, or a bare file name for a file outside the repository (`core/pathrefs.py`); absolute records written by earlier
@@ -81,7 +85,6 @@ This file records public changes to oh-my-multica. The format follows
   `omac work submit` now refuses such a submission with the reason and the way out (push a new commit / rebase, or `omac work block`), using
   the same head rule (`decide_worker.head_proves_new_delivery`) the Loop applies.
 
-### Fixed
 - A pull request that conflicts with its base never gets CI ("no checks reported"). The CI gate now detects the conflict
   (`PullRequestObservation.conflicting`) and returns the delivery to the Worker with a rebase instruction instead of waiting
   out `ci.timeout_minutes` or reporting a CI failure.
@@ -104,8 +107,6 @@ This file records public changes to oh-my-multica. The format follows
   usually runs tests that exist only on the reporter's unmerged branch, so the fix node could never pass and the reporter waited
   on it forever. The command stays in the fix node's description; the reporter re-runs it after the fix merges, and the same
   fingerprint appearing again stops as `defect-recurred`.
-
-### Fixed
 
 - A defect report that only waits (`queued`: a fix of the same node is in flight, or a person's amendment is pending) is no
   longer routed, logged (`defect_routed`) and re-read from the platform on every tick. `defects.advance` remembers what the
