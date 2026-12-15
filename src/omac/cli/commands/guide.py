@@ -12,7 +12,7 @@ from ...guide import (
     load_topic,
 )
 from ...core import config as config_mod
-from ...i18n import resolve_language, t
+from ...i18n import t
 from .. import exit_codes
 
 NAME = "guide"
@@ -44,7 +44,7 @@ Guide 只描述跨实例稳定协议,不能覆盖当前任务、阶段、身份�
 
 
 def register(parser):
-    language = resolve_language(config_mod.load_config())
+    language = config_mod.configured_language()
     parser.add_argument(
         "topic", nargs="*",
         help=t("guide.help.topic", language=language),
@@ -78,7 +78,7 @@ def _unknown(requested: str, language: str) -> int:
 
 
 def run(args) -> int:
-    language = resolve_language(config_mod.load_config())
+    language = config_mod.configured_language()
     parts = list(args.topic or [])
     if not parts:
         _print_index(language)

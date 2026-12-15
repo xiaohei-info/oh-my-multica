@@ -24,7 +24,7 @@ DESCRIPTION = """读写项目配置,键用点分路径。
 
 
 def register(parser):
-    language = resolve_language(config_mod.load_config())
+    language = config_mod.configured_language()
     sub = parser.add_subparsers(dest="action", metavar="<action>", required=True)
     get = sub.add_parser("get", help="读配置(整份或单键)")
     get.add_argument("key", nargs="?", help=t("config.help.key", language=language))
@@ -56,17 +56,18 @@ def run(args) -> int:
         return exit_codes.OK
 
     # set
-    cfg = config_mod.load_config()
+    path = config_mod.find_config_path()
+    cfg = config_mod.load_config(path)
     try:
         value = yaml.safe_load(args.value)
     except yaml.YAMLError:
         value = args.value
     _validate_set_value(args.key, value)
     config_mod.set_value(cfg, args.key, value)
-    config_mod.save_config(cfg)
+    config_mod.save_config(cfg, path)
     print(ui(
-        f"{args.key} = {value!r} written to {config_mod.CONFIG_PATH}",
-        f"{args.key} = {value!r} 已写入 {config_mod.CONFIG_PATH}",
+        f"{args.key} = {value!r} written to {path}",
+        f"{args.key} = {value!r} 已写入 {path}",
         language=current_language(),
     ))
     return exit_codes.OK

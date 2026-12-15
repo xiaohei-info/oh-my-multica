@@ -227,6 +227,101 @@ def test_config_set_validates_base_branch_and_code_host(tmp_path, monkeypatch):
     assert main(["config", "set", "base_branch", "feat..bad"]) == exit_codes.VALIDATION
 
 
+def test_config_is_found_in_ancestors_first_then_in_a_unique_child_repo(tmp_path, monkeypatch):
+    workdir = tmp_path / "workdir"
+    (workdir / "repo" / ".omac").mkdir(parents=True)
+    (workdir / "repo" / "src").mkdir()
+    monkeypatch.chdir(workdir)
+    assert config_mod.load_config() == {}
+    assert config_mod.find_config_path() == config_mod.CONFIG_PATH
+
+    (workdir / "repo" / ".omac" / "config.yaml").write_text("code_host: git\n", encoding="utf-8")
+    assert config_mod.load_config() == {"code_host": "git"}
+    found = config_mod.find_config_path()
+    assert config_mod.repo_root_for_config(found) == str(workdir / "repo")
+
+    monkeypatch.chdir(workdir / "repo" / "src")
+    assert config_mod.load_config() == {"code_host": "git"}
+    assert config_mod.repo_root_for_config(config_mod.find_config_path()) == str(workdir / "repo")
+
+    (workdir / ".omac").mkdir()
+    (workdir / ".omac" / "config.yaml").write_text("code_host: github\n", encoding="utf-8")
+    monkeypatch.chdir(workdir)
+    assert config_mod.load_config() == {"code_host": "github"}
+
+
+def test_config_lookup_refuses_to_guess_between_several_child_repos(tmp_path, monkeypatch):
+    for name in ("repo-a", "repo-b"):
+        (tmp_path / name / ".omac").mkdir(parents=True)
+        (tmp_path / name / ".omac" / "config.yaml").write_text("code_host: git\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValidationError, match="several subdirectories"):
+        config_mod.load_config()
+    assert config_mod.configured_language() == "en"
+    assert main(["config", "get"]) == exit_codes.VALIDATION
+
+
+def test_config_set_from_the_parent_writes_the_child_repo_config(tmp_path, monkeypatch):
+    (tmp_path / "repo" / ".omac").mkdir(parents=True)
+    (tmp_path / "repo" / ".omac" / "config.yaml").write_text("code_host: git\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert main(["config", "set", "base_branch", "feature/constellation"]) == exit_codes.OK
+    assert not (tmp_path / ".omac").exists()
+    monkeypatch.chdir(tmp_path / "repo")
+    assert config_mod.load_config() == {"code_host": "git", "base_branch": "feature/constellation"}
+
+
+class _NoHeadCodeHost:
+    def requires_readiness_check(self, pr_url):
+        return True
+
+    def read_pull_request_readiness(self, pr_url):
+        return PullRequestReadiness(is_draft=False, state="OPEN", head_sha="")
+
+
+def _develop_submit_store(monkeypatch):
+    """A store that serves one develop authoring item and has no write methods: any write fails the test."""
+    from contextlib import nullcontext
+
+    item = SimpleNamespace(
+        id="wi-1", decision_required=None, phase=TaskPhase.AUTHORING, worker_handoff=None,
+        contract_ref=None, review_generation=0)
+    monkeypatch.setattr(
+        dispatch, "load_submit_context", lambda _store, _id: (item, TaskKind.DEVELOP, TaskPhase.AUTHORING))
+    return SimpleNamespace(
+        config=EngineConfig(engine_type="multica", workspace_id="ws-1", project_id="proj-1"),
+        list_members=lambda _ws: ["alice"],
+        worker_control_lock=lambda _id: nullcontext(),
+        observe_work_item_control=lambda _id: SimpleNamespace(work_item=item),
+    )
+
+
+@pytest.mark.parametrize("code_host,pr_url,match", [
+    (GitHubCodeHost(), "branch:feat/node-1", "code_host: git"),
+    (None, "branch:feat/node-1", "needs a code host"),
+    (_NoHeadCodeHost(), "branch:feat/node-1", "head commit"),
+])
+def test_develop_submit_fails_closed_without_a_verifiable_head(tmp_path, monkeypatch, code_host, pr_url, match):
+    store = _develop_submit_store(monkeypatch)
+    ev = tmp_path / "ev.yaml"
+    ev.write_text("{}\n", encoding="utf-8")
+    with pytest.raises(ValidationError, match=match):
+        dispatch.submit(store, "wi-1", code_host=code_host, pr_url=pr_url, verification_file=str(ev))
+
+
+def test_work_submit_branch_ref_without_git_config_exits_validation(tmp_path, monkeypatch):
+    from omac.cli.commands import work as work_cmd
+
+    monkeypatch.delenv(config_mod.ENV_CODE_HOST, raising=False)
+    store = _develop_submit_store(monkeypatch)
+    monkeypatch.setattr(work_cmd, "_resolve_store", lambda: store)
+    monkeypatch.chdir(tmp_path)
+    ev = tmp_path / "ev.yaml"
+    ev.write_text("{}\n", encoding="utf-8")
+    rc = main(["work", "submit", "wi-1", "--pr-url", "branch:feat/x", "--verification-file", str(ev)])
+    assert rc == exit_codes.VALIDATION
+
+
 def test_work_show_protocol_adapts_to_git_code_host():
     item = WorkItem(
         id="item-1",
@@ -585,7 +680,8 @@ def test_init_check_rejects_invalid_code_host_config(tmp_path, monkeypatch, caps
 
 
 @pytest.mark.integration
-def test_work_submit_cli_uses_configured_git_code_host_and_records_head_sha(tmp_path, monkeypatch):
+@pytest.mark.parametrize("run_from", ["repo", "sandbox-parent"])
+def test_work_submit_cli_uses_configured_git_code_host_and_records_head_sha(tmp_path, monkeypatch, run_from):
     from omac.cli.commands import work as work_cmd
     from omac.pipeline.dispatch import SubmitResult
 
@@ -599,7 +695,8 @@ def test_work_submit_cli_uses_configured_git_code_host_and_records_head_sha(tmp_
         f"engine: multica\nworkspace: ws-1\nproject: proj-1\ncode_host: git\nbase_branch: {base_branch}\n",
         encoding="utf-8",
     )
-    monkeypatch.chdir(controller)
+    # sandbox-parent: cwd is the sandbox workdir and the repo is one level down (workdir/<repo>/)
+    monkeypatch.chdir(controller if run_from == "repo" else tmp_path)
 
     fake_store = SimpleNamespace(
         config=EngineConfig(engine_type="multica", workspace_id="ws-1", project_id="proj-1"),
@@ -622,6 +719,7 @@ def test_work_submit_cli_uses_configured_git_code_host_and_records_head_sha(tmp_
     assert rc == exit_codes.OK
     assert isinstance(captured["code_host"], GitCodeHost)
     assert captured["code_host"].base_branch == base_branch
+    assert captured["code_host"].repo_root == str(controller)
     assert isinstance(captured["readiness"], PullRequestReadiness)
     assert captured["readiness"].head_sha == head_sha
 

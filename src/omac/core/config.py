@@ -60,7 +60,7 @@ from pathlib import Path
 import yaml
 
 from ..errors import ValidationError
-from ..i18n import ui
+from ..i18n import resolve_language, ui
 
 CONFIG_DIR = ".omac"
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.yaml")
@@ -141,8 +141,58 @@ ENV_BASE_BRANCH = "OMAC_BASE_BRANCH"
 ENV_CODE_HOST = "OMAC_CODE_HOST"
 
 
-def load_config(path: str = CONFIG_PATH) -> dict:
-    """读配置文件;不存在返回空 dict(命令自行决定缺配置时的行为)。"""
+def _config_candidates() -> list[str]:
+    """``.omac/config.yaml`` 候选:当前目录及祖先的第一个命中;都没有时为全部一级子目录命中。"""
+    here = os.getcwd()
+    directory = here
+    while True:
+        candidate = os.path.join(directory, CONFIG_PATH)
+        if os.path.isfile(candidate):
+            return [os.path.relpath(candidate)]
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            break
+        directory = parent
+    try:
+        names = sorted(os.listdir(here))
+    except OSError:
+        return []
+    return [os.path.join(name, CONFIG_PATH) for name in names
+            if os.path.isfile(os.path.join(here, name, CONFIG_PATH))]
+
+
+def find_config_path() -> str:
+    """定位 ``.omac/config.yaml``:当前目录及祖先优先;都没有时取唯一含配置的一级子目录。
+
+    一级子目录覆盖 Agent 沙箱 ``workdir/<repo>/`` 布局:cwd 在 workdir,仓库在其子目录。
+    多个子目录都有配置时不猜,报 ValidationError;全无时返回默认 ``CONFIG_PATH``(读成空配置)。
+    """
+    found = _config_candidates()
+    if len(found) > 1:
+        example = os.path.dirname(os.path.dirname(found[0]))
+        raise ValidationError(ui(
+            f"Found OMAC configurations in several subdirectories ({', '.join(found)}); "
+            f"cannot tell which repository to use. Run omac inside the target repository, e.g. `cd {example}`.",
+            f"多个子目录都有 OMAC 配置({', '.join(found)}),无法判断用哪个仓库。"
+            f"请在目标仓库目录内运行 omac,例如 `cd {example}`。"))
+    return found[0] if found else CONFIG_PATH
+
+
+def repo_root_for_config(config_path: str) -> str:
+    """配置所在仓库根(``<root>/.omac/config.yaml`` → ``<root>``);不在 ``.omac`` 下时为 cwd。"""
+    parent = os.path.dirname(os.path.abspath(config_path))
+    return os.path.dirname(parent) if os.path.basename(parent) == CONFIG_DIR else "."
+
+
+def configured_language() -> str:
+    """界面语言;配置无法定位(多子仓)时用默认语言,保证 help 与报错仍能渲染(不经 find_config_path 的报错,免递归)。"""
+    found = _config_candidates()
+    return resolve_language(load_config(found[0]) if len(found) == 1 else {})
+
+
+def load_config(path: str | None = None) -> dict:
+    """读配置文件;缺省路径经 find_config_path 定位;不存在返回空 dict(命令自行决定缺配置时的行为)。"""
+    path = path or find_config_path()
     if not os.path.exists(path):
         return {}
     with open(path) as f:

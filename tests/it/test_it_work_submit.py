@@ -151,8 +151,10 @@ def test_submit_reads_only_what_the_gate_needs_before_its_first_write_through_th
 
     kit.before(kit.store, "hydrate_work_item_evidence", unrelated_payloads_would_fail)
     path = write(tmp_path, "v.yaml", verification())
+    first_pr, second_pr = (f"https://github.com/acme/snake/pull/{n}" for n in (101, 102))
+    kit.pr(first_pr), kit.pr(second_pr)
 
-    result = submit(kit, item, pr_url="https://x/pr/1", verification_file=path)
+    result = submit(kit, item, pr_url=first_pr, verification_file=path)
 
     assert result.advanced_to is WorkItemStatus.DONE and plans[0] == frozenset({WorkItemPayload.CONTRACT})
     assert [e for e in events if e[0] == "get_work_item" and e[1][0] != item.id] == []
@@ -162,7 +164,7 @@ def test_submit_reads_only_what_the_gate_needs_before_its_first_write_through_th
     del events[:], plans[:]
     capsys.readouterr()
 
-    code = main(["work", "submit", second.id, "--pr-url", "https://x/pr/2", "--verification-file", path])
+    code = main(["work", "submit", second.id, "--pr-url", second_pr, "--verification-file", path])
 
     assert code == exit_codes.OK, capsys.readouterr()
     assert plans[0] == frozenset({WorkItemPayload.CONTRACT})
