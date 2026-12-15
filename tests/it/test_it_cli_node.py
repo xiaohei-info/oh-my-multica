@@ -19,7 +19,7 @@ from omac.cli.main import main
 from omac.core.manifest import Contract, load_manifest
 from omac.core.taskmeta import TaskKind, TaskPhase
 from omac.core.workitem import WorkItemStatus
-from omac.errors import PlatformError
+from omac.errors import PlatformError, ValidationError
 from omac.pipeline import dispatch
 from omac.pipeline.decide_recovery import reviewer_recovery_decision
 
@@ -427,7 +427,8 @@ def test_a_retry_of_a_delivery_from_before_handoffs_existed_binds_the_old_eviden
         {"acceptance": "works", "test": "tests/test_delivery.py::test_fresh"}]}])
     verification_file = tmp_path / "verification.yaml"
     verification_file.write_text(yaml.safe_dump(fresh))
-    dispatch.submit(kit.store, item.id, code_host=kit.code_host, pr_url=old_pr, verification_file=str(verification_file))   # not made by the Run of the generation
+    with pytest.raises(ValidationError, match="cannot count as a delivery"):   # the unmoved head the Loop could never count: refused, nothing written
+        dispatch.submit(kit.store, item.id, code_host=kit.code_host, pr_url=old_pr, verification_file=str(verification_file))
 
     waiting = kit.tick(manifest, path, max_parallel=1, config={"ci": {"check_command": "gh pr checks {pr_url}"}})
 
