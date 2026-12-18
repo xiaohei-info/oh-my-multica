@@ -71,6 +71,9 @@ log = logsetup.get_logger(__name__)
 
 _REVIEW_VERDICTS = {"pass", "pass-with-nits", "reject"}
 _MAX_INLINE_SOURCE_BYTES = 64 * 1024
+# 工作项平台拒收 65,536 字符及以上的 description；整篇正文按 UTF-8 字节压在预算内（字节 ≥ 字符，留余量）。
+_MAX_ISSUE_BODY_BYTES = 55_000
+_WORK_ITEM_DESCRIPTION_LIMIT_CHARS = 65_536
 _RUN_VISIBILITY_MAX_POLLS = 3
 
 
@@ -409,10 +412,7 @@ def _externalize_large_sources(
         size = len((content or "").encode("utf-8"))
         if size <= _MAX_INLINE_SOURCE_BYTES:
             continue
-        candidates = [ref for ref in enriched if ref.get("label") == label]
-        if not candidates and len(source_of_truth) == 1 and len(enriched) == 1:
-            candidates = enriched
-            candidates[0].setdefault("label", label)
+        candidates = _source_ref_candidates(source_of_truth, enriched, label)
         if not candidates:
             raise ValidationError(ui(
                 f"Large upstream artifact '{label}' ({size} bytes) has no source issue reference. "
@@ -420,16 +420,69 @@ def _externalize_large_sources(
                 f"大型上游产物 '{label}'（{size} 字节）没有 source issue 引用。"
                 "派发下一阶段前必须先创建或保留上游 issue 附件。",
             ))
-        ref = candidates[0]
-        ref.update({
-            "label": label,
-            "delivery_key": label,
-            "content_externalized": True,
-            "content_bytes": size,
-            "content_sha256": hashlib.sha256(
-                content.encode("utf-8")).hexdigest(),
-        })
+        _mark_externalized(candidates[0], label, content)
     return enriched
+
+
+def _source_ref_candidates(
+    source_of_truth: Dict[str, str], refs: List[Dict[str, Any]], label: str,
+) -> List[Dict[str, Any]]:
+    candidates = [ref for ref in refs if ref.get("label") == label]
+    if not candidates and len(source_of_truth) == 1 and len(refs) == 1:
+        candidates = refs
+    return candidates
+
+
+def _mark_externalized(ref: Dict[str, Any], label: str, content: str) -> None:
+    data = content.encode("utf-8")
+    ref.update({
+        "label": label,
+        "delivery_key": label,
+        "content_externalized": True,
+        "content_bytes": len(data),
+        "content_sha256": hashlib.sha256(data).hexdigest(),
+    })
+
+
+def _fit_issue_body(
+    source_of_truth: Dict[str, str],
+    refs: List[Dict[str, Any]],
+    render: Callable[[List[Dict[str, Any]]], str],
+) -> tuple[str, List[Dict[str, Any]]]:
+    """渲染整篇正文；超出 _MAX_ISSUE_BODY_BYTES 时按大小从大到小外置有 source ref 的内联上游产物。"""
+    refs = _externalize_large_sources(source_of_truth, refs)
+    body = render(refs)
+    while len(body.encode("utf-8")) > _MAX_ISSUE_BODY_BYTES:
+        inline = sorted(
+            (
+                (len(content.encode("utf-8")), label)
+                for label, content in source_of_truth.items()
+                if content
+                and not any(ref.get("label") == label and ref.get("content_externalized") is True for ref in refs)
+                and _source_ref_candidates(source_of_truth, refs, label)
+            ),
+            reverse=True,
+        )
+        if not inline:
+            break
+        refs = [dict(ref) for ref in refs]
+        label = inline[0][1]
+        _mark_externalized(_source_ref_candidates(source_of_truth, refs, label)[0], label, source_of_truth[label])
+        body = render(refs)
+    if len(body) >= _WORK_ITEM_DESCRIPTION_LIMIT_CHARS:
+        inline = sorted(
+            label for label, content in source_of_truth.items()
+            if content and not _source_ref_candidates(source_of_truth, refs, label))
+        raise ValidationError(ui(
+            f"The issue description is {len(body)} characters, over the work item limit of "
+            f"{_WORK_ITEM_DESCRIPTION_LIMIT_CHARS}, and the upstream artifacts still inlined {inline} have no source "
+            "issue reference to move them to. Pass a source ref (label = artifact name) for each large upstream "
+            "artifact before dispatching the next stage.",
+            f"issue 正文 {len(body)} 字符，超过工作项上限 {_WORK_ITEM_DESCRIPTION_LIMIT_CHARS}，且仍内联的上游产物 "
+            f"{inline} 没有可外置到的 source issue 引用。派发下一阶段前请为每个大型上游产物提供 source ref"
+            "（label 为产物名）。",
+        ))
+    return body, refs
 
 
 def _render_source_of_truth(
@@ -525,29 +578,34 @@ def _authoring_materialization(
     engine, item_id: str, spec: AuthoringTaskSpec, item_snapshot: Optional[WorkItem],
 ) -> tuple[str, List[Dict[str, Any]]]:
     env = _engine_env(engine)
-    refs = normalize_source_refs(spec.source_refs, engine_env=env)
-    refs = _externalize_large_sources(spec.source_of_truth, refs)
     body_node = SimpleNamespace(
         title=spec.title,
         description=spec.description,
         reviewer=None,
         id=item_id,
     )
-    body = render_issue_body(
-        body_node,
-        spec.contract,
-        spec.kind,
-        item_id,
-        source_refs=refs,
-        engine_env=env,
-        issue_key=getattr(item_snapshot, "identifier", None),
-        language=current_language(),
-    )
-    if spec.source_of_truth:
-        body += "\n\n" + _render_source_of_truth(
-            spec.source_of_truth, refs, item_id, env, current_language())
+
+    def render(refs: List[Dict[str, Any]]) -> str:
+        body = render_issue_body(
+            body_node,
+            spec.contract,
+            spec.kind,
+            item_id,
+            source_refs=refs,
+            engine_env=env,
+            issue_key=getattr(item_snapshot, "identifier", None),
+            language=current_language(),
+        )
+        if spec.source_of_truth:
+            body += "\n\n" + _render_source_of_truth(
+                spec.source_of_truth, refs, item_id, env, current_language())
+        if spec.source_change:
+            body += "\n\n" + _render_source_change(spec.source_change, current_language())
+        return body
+
+    body, refs = _fit_issue_body(
+        spec.source_of_truth, normalize_source_refs(spec.source_refs, engine_env=env), render)
     if spec.source_change:
-        body += "\n\n" + _render_source_change(spec.source_change, current_language())
         refs = _mark_source_change(refs, spec.source_change)
     return body, refs
 
