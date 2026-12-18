@@ -8,6 +8,8 @@ This file records public changes to oh-my-multica. The format follows
 
 ## [Unreleased]
 
+## [3.0.9] — 2026-12-18
+
 ### Fixed
 
 - **Authoring issue descriptions stay under the work item size limit.** Upstream artifacts were only moved out of the
