@@ -8,6 +8,15 @@ This file records public changes to oh-my-multica. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **Authoring issue descriptions stay under the work item size limit.** Upstream artifacts were only moved out of the
+  description when one of them alone exceeded 64 KiB, so several smaller ones (e.g. plan + acceptance for decompose) plus
+  the template could exceed the platform's 65,536-character limit and the issue could not be created. The whole rendered
+  description is now kept within 55,000 UTF-8 bytes by externalizing the largest inline artifacts that have a source issue
+  reference (read through `omac work read`); if it still exceeds the limit, omac exits 5 naming the artifacts that lack a
+  reference instead of sending a description the platform rejects.
+
 ## [3.0.8] — 2026-12-15
 
 ### Added
